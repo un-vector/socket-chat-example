@@ -110,6 +110,7 @@
         const activeUsers = document.getElementById('activeUsers');
         const form = document.getElementById('form');
         const messages = document.getElementById('messages');
+        let hasText = false;
 
         socket.on('all online users', (ids, usernames)=>{
             activeUsers.innerHTML = '';
@@ -140,6 +141,10 @@
                 message.innerHTML = `<span class="meta">${username} left the chat</span>`;
                 messages.appendChild(message);
             }
+            const li2 = document.getElementById(`typing-${id}`);
+            if (li2) {
+                li2.remove();
+            }
         });
 
         function addmessage(msg, username, timestamp) {
@@ -147,6 +152,7 @@
             item.innerHTML = `<span class="meta">${username} · ${timestamp}</span><br>${msg}`;
             messages.appendChild(item);
             messages.scrollTop = messages.scrollHeight;
+            console.log('Message added:', msg, username, timestamp);
         }
         socket.on('chat message', (msg, username, timestamp) => {
             addmessage(msg, username, timestamp);
@@ -166,11 +172,11 @@
                 addmessage(msg, socket.auth.username, time);
                 input.value = '';
                 socket.emit('typing', false); // user has sent the message, so they are no longer typing
+                hasText = false; // reset hasText since the input is now empty
             }
         });
 
         const msgInput = document.getElementById('input');
-        let hasText = false;
 
         msgInput.addEventListener('input', () => {
             const nowHasText = msgInput.value.length > 0;
@@ -205,6 +211,36 @@
                     li.remove();
                 }
             }
+        });
+
+        function formatTime(ts) {
+            let d;
+            if (typeof ts === 'number') {
+                // Unix timestamp: seconds vs milliseconds
+                d = new Date(ts < 1e12 ? ts * 1000 : ts);
+            } else if (/[zZ]|[+-]\d\d:?\d\d$/.test(ts)) {
+                // already has a timezone (ISO string)
+                d = new Date(ts);
+            } else {
+                // SQLite "YYYY-MM-DD HH:MM:SS", stored as UTC
+                d = new Date(ts.replace(' ', 'T') + 'Z');
+            }
+            if (isNaN(d)) return ''; // avoid showing "Invalid Date"
+            return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+
+        socket.on('get old messages', (msgs) => {
+            msgs.forEach((msg) => {
+              if(msg.type == 'msg'){
+                addmessage(msg.content, msg.username, (msg.created_at));
+                console.log('Old message added:', msg.content, msg.username, (msg.created_at));
+              }else{
+                const message = document.createElement('li');
+                message.innerHTML = `<span class="meta">${msg.username} joined the chat</span>`;
+                messages.appendChild(message);
+              }
+
+            });
         });
     </script>
   </body>
