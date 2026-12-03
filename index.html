@@ -4,45 +4,207 @@
     <meta name="viewport" content="width=device-width,initial-scale=1.0">
     <title>Socket.IO chat</title>
     <style>
-      body { margin: 0; padding-bottom: 3rem; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
 
-      #form { background: rgba(0, 0, 0, 0.15); padding: 0.25rem; position: fixed; bottom: 0; left: 0; right: 0; display: flex; height: 3rem; box-sizing: border-box; backdrop-filter: blur(10px); }
+      #layout { display: flex; height: 100vh; }
+
+      /* Left: messages + form */
+      #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+      #messages { list-style-type: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; }
+      #messages > li { padding: 0.5rem 1rem; }
+      #messages > li:nth-child(odd) { background: #efefef; }
+      .meta { font-weight: bold; }
+
+      #form { background: rgba(0, 0, 0, 0.15); padding: 0.25rem; display: flex; height: 3rem; box-sizing: border-box; }
       #input { border: none; padding: 0 1rem; flex-grow: 1; border-radius: 2rem; margin: 0.25rem; }
       #input:focus { outline: none; }
       #form > button { background: #333; border: none; padding: 0 1rem; margin: 0.25rem; border-radius: 3px; outline: none; color: #fff; }
 
-      #messages { list-style-type: none; margin: 0; padding: 0; }
-      #messages > li { padding: 0.5rem 1rem; }
-      #messages > li:nth-child(odd) { background: #efefef; }
+      /* Right: sidebar */
+      #sidebar { width: 220px; border-left: 1px solid #ccc; display: flex; flex-direction: column; }
+      .box { padding: 0.75rem 1rem; }
+      .box h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+      .box ul { list-style: none; margin: 0; padding: 0; }
+      .box li { padding: 0.2rem 0; }
+      #online { flex: 1; border-bottom: 1px solid #ccc; }
+      #typing { flex: 1; }
+      .dot { display: inline-block; width: 8px; height: 8px; background: #2ecc71; border-radius: 50%; margin-right: 0.4rem; }
+
+      /* Name modal */
+      #name-modal {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        margin: 0;
+        border: none;
+        border-radius: 8px;
+        padding: 1.5rem;
+        width: 300px;
+        max-width: 90%;
+        box-sizing: border-box;
+        box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.5); /* dims the page behind */
+      }
+      #name-modal h2 { margin: 0 0 1rem; font-size: 1.2rem; }
+      #name-input { width: 100%; box-sizing: border-box; padding: 0.6rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+      #name-input:focus { outline: 2px solid #333; }
+      #name-modal button { margin-top: 1rem; width: 100%; padding: 0.6rem; background: #333; color: #fff; border: none; border-radius: 4px; font-size: 1rem; cursor: pointer; }
     </style>
   </head>
   <body>
-    <ul id="messages"></ul>
-    <form id="form" action="">
-      <input id="input" autocomplete="off" /><button>Send</button>
-        <!-- <button id="toggle-btn">Disconnect</button> -->
-    </form>
+    <div id="layout">
+
+      <div id="chat">
+        <ul id="messages">
+          <!-- <li><span class="meta">Rahim · 10:30 AM</span><br>Hello everyone!</li> -->
+        </ul>
+
+        <form id="form" action="">
+          <input id="input" autocomplete="off" placeholder="Type a message..." />
+          <button>Send</button>
+        </form>
+      </div>
+
+      <div id="sidebar">
+        <div id="online" class="box">
+          <h3>Active users</h3>
+          <ul id="activeUsers">
+            <!-- <li><span class="dot"></span>Rahim</li> -->
+          </ul>
+        </div>
+
+        <div id="typing" class="box">
+          <h3>Typing</h3>
+          <ul>
+            <!-- <li>Rahim is typing...</li> -->
+          </ul>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Name modal: visible on page load, closes when submitted -->
+    <dialog id="name-modal" open>
+      <form id="name-form" method="dialog">
+        <h2>Enter your name</h2>
+        <input id="name-input" name="username" placeholder="Your name" autocomplete="off" required autofocus />
+        <button type="submit" id="name-submit">Submit</button>
+      </form>
+    </dialog>
+
     <script src="/socket.io/socket.io.js"></script>
     <script>
-        const socket = io({ auth: { serverOffset: 0 } });
-
-        const form = document.getElementById('form');
-        const input = document.getElementById('input');
-        const messages = document.getElementById('messages');
-
-        form.addEventListener('submit', (e) => {
+        const socket = io({autoConnect: false}); // don't connect until the user enters their name
+        document.getElementById('name-form').addEventListener('submit', (e) => {
             e.preventDefault();
-            if (input.value) {
-            socket.emit('chat message', input.value);
-            input.value = '';
+            const nameInput = document.getElementById('name-input');
+            const username = nameInput.value.trim();
+            if (username) {
+                socket.auth = { username };
+                socket.connect();
+                document.getElementById('name-modal').close();
             }
         });
-        socket.on('chat message', (msg, serverOffset) => {
+
+        const activeUsers = document.getElementById('activeUsers');
+        const form = document.getElementById('form');
+        const messages = document.getElementById('messages');
+
+        socket.on('all online users', (ids, usernames)=>{
+            activeUsers.innerHTML = '';
+            ids.forEach((id)=>{
+                const li = document.createElement('li');
+                li.id = `user-${id}`;
+                li.innerHTML = `<span class="dot"></span>${usernames[ids.indexOf(id)]}`;
+                activeUsers.appendChild(li);
+            });
+        });
+
+        socket.on('user joined', (id, username)=>{
+            const li = document.createElement('li');
+            li.id = `user-${id}`;
+            li.innerHTML = `<span class="dot"></span>${username}`;
+            activeUsers.appendChild(li);
+
+            const message = document.createElement('li');
+            message.innerHTML = `<span class="meta">${username} joined the chat</span>`;
+            messages.appendChild(message);
+        });
+
+        socket.on('user left', (id, username)=>{
+            const li = document.getElementById(`user-${id}`);
+            if (li) {
+                li.remove();
+                const message = document.createElement('li');
+                message.innerHTML = `<span class="meta">${username} left the chat</span>`;
+                messages.appendChild(message);
+            }
+        });
+
+        function addmessage(msg, username, timestamp) {
             const item = document.createElement('li');
-            item.textContent = msg;
+            item.innerHTML = `<span class="meta">${username} · ${timestamp}</span><br>${msg}`;
             messages.appendChild(item);
-            window.scrollTo(0, document.body.scrollHeight);
-            socket.auth.serverOffset = serverOffset;
+            messages.scrollTop = messages.scrollHeight;
+        }
+        socket.on('chat message', (msg, username, timestamp) => {
+            addmessage(msg, username, timestamp);
+        });
+
+        function currentTimestamp() {
+            return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+
+        document.getElementById('form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const input = document.getElementById('input');
+            const msg = input.value.trim();
+            if (msg) {
+                const time = currentTimestamp();
+                socket.emit('chat message', msg, time);
+                addmessage(msg, socket.auth.username, time);
+                input.value = '';
+                socket.emit('typing', false); // user has sent the message, so they are no longer typing
+            }
+        });
+
+        const msgInput = document.getElementById('input');
+        let hasText = false;
+
+        msgInput.addEventListener('input', () => {
+            const nowHasText = msgInput.value.length > 0;
+
+            if (nowHasText === hasText) return; // no transition, ignore
+
+            hasText = nowHasText;
+
+            if (nowHasText) {
+                // blank -> at least one char
+                socket.emit('typing', true);
+            } else {
+                // at least one char -> blank
+                socket.emit('typing', false);
+            }
+        });
+
+        socket.on('typing', (id, username, isTyping) => {
+            const typingList = document.querySelector('#typing ul');
+            if (isTyping) {
+                // Add user to typing list if not already present
+                if (!document.getElementById(`typing-${id}`)) {
+                    const li = document.createElement('li');
+                    li.id = `typing-${id}`;
+                    li.textContent = `${username} is typing...`;
+                    typingList.appendChild(li);
+                }
+            } else {
+                // Remove user from typing list
+                const li = document.getElementById(`typing-${id}`);
+                if (li) {
+                    li.remove();
+                }
+            }
         });
     </script>
   </body>
